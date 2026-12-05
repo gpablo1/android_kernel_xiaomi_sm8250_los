@@ -353,6 +353,21 @@ def run_headers_install(verbose, gen_dir, headers_install, unifdef, prefix, h):
     print('error: run_headers_install: cmd %s failed %d' % (cmd, result))
     return False
 
+  # Bionic has its own POSIX struct sigaction; keep the kernel ABI tag distinct.
+  # Match AOSP's cleaned signal headers for both generic and 32-bit ARM UAPI.
+  rel_header = h[len(prefix):]
+  if rel_header == 'asm-generic/signal.h' or (rel_header == 'asm/signal.h' and '/arch/arm/include/uapi/' in h):
+    with open(out_h, 'r') as f:
+      content = f.read()
+    old_tag = 'struct sigaction {'
+    new_tag = 'struct __kernel_sigaction {'
+    if content.count(old_tag) == 1 and content.count(new_tag) == 0:
+      with open(out_h, 'w') as f:
+        f.write(content.replace(old_tag, new_tag, 1))
+    elif content.count(old_tag) != 0 or content.count(new_tag) != 1:
+      print('error: ambiguous kernel sigaction tag in %s' % out_h)
+      return False
+
   return True
 
 
@@ -574,6 +589,8 @@ def gen_blueprints(
       f.write('    "%s",\n' % arm_syscall_tbl)
 
     f.write('    "%s",\n' % generic_src)
+    # ION UAPI links resolve into staging; include their targets in Soong's sandbox.
+    f.write('    "drivers/staging/android/uapi/*.h",\n')
     f.write('    "%s",\n' % arch_src)
     f.write('    "%s",\n' % techpack_src)
     f.write(']\n')
@@ -955,6 +972,13 @@ def main():
       help='The list of include/uapi header files.')
 
   args = parser.parse_args()
+
+  # Umi uses the camera-xiaomi-cas UAPI selected by techpack/Kbuild.
+  # Other camera variants export overlapping header names.
+  args.techpack_include_uapi = [
+      h for h in args.techpack_include_uapi
+      if '/techpack/camera' not in h or '/techpack/camera-xiaomi-cas/' in h
+  ]
 
   if args.verbose:
     print('mode [%s]' % args.mode)
